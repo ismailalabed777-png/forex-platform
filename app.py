@@ -6,7 +6,6 @@ from engine import full_market_scan
 
 st.set_page_config(page_title="منصة السكالبينج الذكية", layout="wide")
 
-# تحسين اتجاه النصوص العربية (RTL) لمنع تداخل الأرقام والكلمات
 st.markdown("""
 <style>
     .stAlert, .stMarkdown, p, h1, h2, h3 {
@@ -29,11 +28,9 @@ def send_telegram_alert(token, chat_id, text):
         pass
 
 def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2, tp3):
-    """إرسال أمر التنفيذ الآلي إلى حساب MetaTrader 5 عبر MetaApi Cloud"""
     if not meta_token or not account_id:
         return False, "بيانات MetaApi غير مكتملة"
 
-    # تحويل صيغة الرمز (XAU/USD -> XAUUSD) لتطابق ميتاتريدر
     mt5_symbol = symbol.replace("/", "")
     url = f"https://mt-client-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts/{account_id}/trade"
     headers = {
@@ -42,8 +39,7 @@ def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2,
     }
 
     action_type = "ORDER_TYPE_BUY" if action == "BUY" else "ORDER_TYPE_SELL"
-    
-    # تقسيم اللوت على 3 صفقات لتحقيق الأهداف الثلاثة تلقائياً (أو صفقة واحدة إذا كان اللوت 0.01)
+
     if lot >= 0.03:
         l1 = round(lot * 0.4, 2)
         l2 = round(lot * 0.3, 2)
@@ -91,7 +87,7 @@ default_meta_acc = st.secrets.get("META_ACCOUNT_ID", "")
 with st.sidebar:
     st.header("🔑 مفاتيح البيانات")
     api_key = st.text_input("Twelve Data API Key", value=default_api, type="password")
-    
+
     st.header("⚡ التداول الآلي (MT5 - MetaApi)")
     auto_trade_enabled = st.toggle("تفعيل التنفيذ الآلي عند ثقة ≥ 98%", value=False)
     min_confidence = st.slider("الحد الأدنى للثقة للتنفيذ الآلي (%):", 90, 100, 98)
@@ -105,14 +101,14 @@ with st.sidebar:
     st.header("📲 تنبيهات تيليجرام")
     tg_token = st.text_input("Bot Token", value=default_tg_token, type="password")
     tg_chat_id = st.text_input("Chat ID", value=default_tg_chat)
-    
+
     st.header("🎯 قائمة المراقبة")
     watchlist = st.multiselect(
         "الأزواج المراقبة:",
         ["XAU/USD", "EUR/USD", "GBP/USD", "USD/JPY", "GBP/JPY"],
         default=["XAU/USD", "EUR/USD"]
     )
-    
+
     mode = st.radio("وضع التشغيل:", ["فحص يدوي فوري", "مراقبة وتداول آلي مستمر (Auto-Bot)"])
     scan_interval = st.slider("فترة الفحص (ثانية):", 60, 300, 90)
 
@@ -130,7 +126,7 @@ placeholder = st.empty()
 def run_cycle():
     with placeholder.container():
         st.caption(f"آخر تحديث: {time.strftime('%H:%M:%S')} | المخاطرة: ${balance * (risk_pct/100):.2f} | التنفيذ الآلي (≥{min_confidence}%): {'مفعّل 🟢' if auto_trade_enabled else 'متوقف ⚪'}")
-        
+
         for sym in watchlist:
             res = full_market_scan(sym, api_key)
             if not res:
@@ -147,7 +143,6 @@ def run_cycle():
                 c2.metric("قوة الشراء", f"{res['buy_score']}%")
                 c3.metric("قوة البيع", f"{res['sell_score']}%")
 
-                # فحص شرط التنفيذ الآلي الصارم (>= 98%)
                 trade_status_msg = ""
                 if auto_trade_enabled and res["decision"] in ["BUY", "SELL"] and max_score >= min_confidence:
                     trade_uid = f"{sym}_{res['decision']}_{res['entry']}"
@@ -178,7 +173,6 @@ def run_cycle():
                 else:
                     st.info(rec_box)
 
-                # إشعار تيليجرام
                 alert_key = f"{sym}_{res['decision']}_{max_score >= min_confidence}"
                 if res["decision"] in ["BUY", "SELL"] and st.session_state.last_alerts.get(sym) != alert_key:
                     st.session_state.last_alerts[sym] = alert_key
