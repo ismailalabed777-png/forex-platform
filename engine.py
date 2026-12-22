@@ -1,6 +1,5 @@
 import requests
 import pandas as pd
-import pandas_ta as ta
 
 def fetch_candles(symbol, interval, api_key, outputsize=100):
     url = f"https://api.twelvedata.com/time_series?symbol={symbol}&interval={interval}&outputsize={outputsize}&apikey={api_key}"
@@ -15,6 +14,27 @@ def fetch_candles(symbol, interval, api_key, outputsize=100):
         return df
     except Exception:
         return None
+
+def calculate_indicators(df):
+    """حساب المؤشرات (EMA, RSI, ATR) باستخدام Pandas مباشرة بدون مكتبات خارجية"""
+    df["EMA_20"] = df["close"].ewm(span=20, adjust=False).mean()
+    df["EMA_50"] = df["close"].ewm(span=50, adjust=False).mean()
+
+    # حساب RSI 14
+    delta = df["close"].diff()
+    gain = delta.clip(lower=0).ewm(alpha=1/14, min_periods=14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1/14, min_periods=14, adjust=False).mean()
+    rs = gain / loss
+    df["RSI"] = 100 - (100 / (1 + rs))
+
+    # حساب ATR 14
+    prev_close = df["close"].shift(1)
+    tr1 = df["high"] - df["low"]
+    tr2 = (df["high"] - prev_close).abs()
+    tr3 = (df["low"] - prev_close).abs()
+    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+    df["ATR"] = tr.ewm(alpha=1/14, min_periods=14, adjust=False).mean()
+    return df
 
 def detect_smc_and_patterns(df):
     """كشف فجوات السعر (FVG)، مناطق العرض/الطلب (Order Blocks)، ونماذج الشموع"""
@@ -63,12 +83,9 @@ def full_market_scan(symbol, api_key):
     if df_15m is None or df_5m is None or df_1m is None:
         return None
 
-    # حساب المؤشرات الأساسية
-    for df in [df_15m, df_5m, df_1m]:
-        df["EMA_20"] = ta.ema(df["close"], length=20)
-        df["EMA_50"] = ta.ema(df["close"], length=50)
-        df["RSI"] = ta.rsi(df["close"], length=14)
-        df["ATR"] = ta.atr(df["high"], df["low"], df["close"], length=14)
+    df_15m = calculate_indicators(df_15m)
+    df_5m = calculate_indicators(df_5m)
+    df_1m = calculate_indicators(df_1m)
 
     buy_score, sell_score = 0, 0
     details = []
