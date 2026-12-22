@@ -1,4 +1,4 @@
- import requests
+import requests
 import pandas as pd
 
 def fetch_candles(symbol, interval, api_key, outputsize=100):
@@ -18,13 +18,11 @@ def fetch_candles(symbol, interval, api_key, outputsize=100):
 def calculate_indicators(df):
     df["EMA_20"] = df["close"].ewm(span=20, adjust=False).mean()
     df["EMA_50"] = df["close"].ewm(span=50, adjust=False).mean()
-
     delta = df["close"].diff()
     gain = delta.clip(lower=0).ewm(alpha=1/14, min_periods=14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1/14, min_periods=14, adjust=False).mean()
     rs = gain / loss
     df["RSI"] = 100 - (100 / (1 + rs))
-
     prev_close = df["close"].shift(1)
     tr1 = df["high"] - df["low"]
     tr2 = (df["high"] - prev_close).abs()
@@ -37,10 +35,8 @@ def detect_smc_and_patterns(df):
     signals = []
     buy_pts = 0
     sell_pts = 0
-
     c1, c2, c3 = df.iloc[-3], df.iloc[-2], df.iloc[-1]
 
-    # 1. فجوة السعر FVG (15%)
     if c3["low"] > c1["high"]:
         buy_pts += 15
         signals.append("🟢 فجوة شرائية (Bullish FVG)")
@@ -48,7 +44,6 @@ def detect_smc_and_patterns(df):
         sell_pts += 15
         signals.append("🔴 فجوة بيعية (Bearish FVG)")
 
-    # 2. منطقة طلب/عرض Order Block (25%)
     if c2["close"] < c2["open"] and c3["close"] > c3["open"] and c3["close"] > c2["high"]:
         buy_pts += 25
         signals.append("🟢 ابتلاع ومنطقة طلب (Bullish OB)")
@@ -56,7 +51,6 @@ def detect_smc_and_patterns(df):
         sell_pts += 25
         signals.append("🔴 ابتلاع ومنطقة عرض (Bearish OB)")
 
-    # 3. برايس أكشن / رفض سعري أو إغلاق قوي (10%)
     body = abs(c3["close"] - c3["open"])
     candle_range = max(c3["high"] - c3["low"], 1e-9)
     lower_wick = min(c3["open"], c3["close"]) - c3["low"]
@@ -86,7 +80,6 @@ def full_market_scan(symbol, api_key):
     buy_score, sell_score = 0, 0
     details = []
 
-    # 1. الاتجاه العام [15m] (25%)
     last_15 = df_15m.iloc[-1]
     if last_15["close"] > last_15["EMA_50"] and last_15["EMA_20"] > last_15["EMA_50"]:
         buy_score += 25
@@ -95,14 +88,12 @@ def full_market_scan(symbol, api_key):
         sell_score += 25
         details.append("📉 [15m] اتجاه هابط مؤكد (EMA 20 < EMA 50)")
 
-    # 2. هيكل السوق SMC على [5m] (حتى 50%)
     b_smc, s_smc, smc_msgs = detect_smc_and_patterns(df_5m)
     buy_score += b_smc
     sell_score += s_smc
     for m in smc_msgs:
         details.append(f"[5m] {m}")
 
-    # 3. توقيت الدخول على [1m] (15%)
     last_1 = df_1m.iloc[-1]
     if last_1["EMA_20"] > last_1["EMA_50"] and 45 <= last_1["RSI"] <= 68:
         buy_score += 15
@@ -111,7 +102,6 @@ def full_market_scan(symbol, api_key):
         sell_score += 15
         details.append("⚡ [1m] توافق المتوسطات وزخم RSI مثالي للبيع")
 
-    # 4. فلتر السيولة والاندفاع السعري [1m] (10%)
     candle_size = abs(last_1["close"] - last_1["open"])
     if candle_size >= (last_1["ATR"] * 0.7):
         if last_1["close"] > last_1["open"]:
