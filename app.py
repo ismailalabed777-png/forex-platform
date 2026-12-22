@@ -8,10 +8,10 @@ st.set_page_config(page_title="منصة السكالبينج الذكية", layo
 
 st.markdown("""
 <style>
-    .stAlert, .stMarkdown, p, h1, h2, h3 {
-        direction: rtl;
-        text-align: right;
-    }
+.stAlert, .stMarkdown, p, h1, h2, h3 {
+    direction: rtl;
+    text-align: right;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -37,7 +37,6 @@ def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2,
         "auth-token": meta_token,
         "Content-Type": "application/json"
     }
-
     action_type = "ORDER_TYPE_BUY" if action == "BUY" else "ORDER_TYPE_SELL"
 
     if lot >= 0.03:
@@ -93,6 +92,10 @@ with st.sidebar:
     min_confidence = st.slider("الحد الأدنى للثقة للتنفيذ الآلي (%):", 90, 100, 98)
     meta_token = st.text_input("MetaApi Token", value=default_meta_token, type="password")
     meta_account_id = st.text_input("MetaApi Account ID", value=default_meta_acc)
+
+    if st.button("🧪 اختبار الاتصال (صفقة EURUSD 0.01)", use_container_width=True):
+        ok, msg = execute_mt5_trade(meta_token, meta_account_id, "EUR/USD", "BUY", 0.01, 0, 0, 0, 0)
+        st.info(msg)
 
     st.header("💰 إدارة رأس المال")
     balance = st.number_input("رأس المال ($):", min_value=10.0, value=500.0, step=50.0)
