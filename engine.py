@@ -1,4 +1,4 @@
-import requests
+ import requests
 import pandas as pd
 
 def fetch_candles(symbol, interval, api_key, outputsize=100):
@@ -16,7 +16,6 @@ def fetch_candles(symbol, interval, api_key, outputsize=100):
         return None
 
 def calculate_indicators(df):
-    """حساب المؤشرات (EMA, RSI, ATR) باستخدام Pandas مباشرة"""
     df["EMA_20"] = df["close"].ewm(span=20, adjust=False).mean()
     df["EMA_50"] = df["close"].ewm(span=50, adjust=False).mean()
 
@@ -35,42 +34,44 @@ def calculate_indicators(df):
     return df
 
 def detect_smc_and_patterns(df):
-    """كشف فجوات السعر (FVG)، مناطق العرض/الطلب (Order Blocks)، ونماذج الشموع"""
     signals = []
     buy_pts = 0
     sell_pts = 0
 
     c1, c2, c3 = df.iloc[-3], df.iloc[-2], df.iloc[-1]
 
+    # 1. فجوة السعر FVG (15%)
     if c3["low"] > c1["high"]:
         buy_pts += 15
-        signals.append("🟢 فجوة شرائية (Bullish FVG) تدعم الصعود")
+        signals.append("🟢 فجوة شرائية (Bullish FVG)")
     elif c3["high"] < c1["low"]:
         sell_pts += 15
-        signals.append("🔴 فجوة بيعية (Bearish FVG) تدعم الهبوط")
+        signals.append("🔴 فجوة بيعية (Bearish FVG)")
 
+    # 2. منطقة طلب/عرض Order Block (25%)
     if c2["close"] < c2["open"] and c3["close"] > c3["open"] and c3["close"] > c2["high"]:
-        buy_pts += 20
-        signals.append("🟢 منطقة طلب / ابتلاع شرائي (Bullish Order Block)")
+        buy_pts += 25
+        signals.append("🟢 ابتلاع ومنطقة طلب (Bullish OB)")
     elif c2["close"] > c2["open"] and c3["close"] < c3["open"] and c3["close"] < c2["low"]:
-        sell_pts += 20
-        signals.append("🔴 منطقة عرض / ابتلاع بيعي (Bearish Order Block)")
+        sell_pts += 25
+        signals.append("🔴 ابتلاع ومنطقة عرض (Bearish OB)")
 
+    # 3. برايس أكشن / رفض سعري أو إغلاق قوي (10%)
     body = abs(c3["close"] - c3["open"])
+    candle_range = max(c3["high"] - c3["low"], 1e-9)
     lower_wick = min(c3["open"], c3["close"]) - c3["low"]
     upper_wick = c3["high"] - max(c3["open"], c3["close"])
 
-    if lower_wick > (body * 2.2) and upper_wick < body:
+    if (lower_wick > body * 2.0) or (c3["close"] > c3["open"] and (c3["high"] - c3["close"]) / candle_range < 0.2):
         buy_pts += 10
-        signals.append("🕯️ ذيل رفض سفلي قوي (Pin Bar شرائي)")
-    elif upper_wick > (body * 2.2) and lower_wick < body:
+        signals.append("🕯️ تأكيد شمعة شرائية قوية [5m]")
+    elif (upper_wick > body * 2.0) or (c3["close"] < c3["open"] and (c3["close"] - c3["low"]) / candle_range < 0.2):
         sell_pts += 10
-        signals.append("🕯️ ذيل رفض علوي قوي (Pin Bar بيعي)")
+        signals.append("🕯️ تأكيد شمعة بيعية قوية [5m]")
 
     return buy_pts, sell_pts, signals
 
 def full_market_scan(symbol, api_key):
-    """دمج الفريمات الثلاثة وإصدار بطاقة التوصية الكاملة بالأهداف الثلاثة"""
     df_15m = fetch_candles(symbol, "15min", api_key, 80)
     df_5m = fetch_candles(symbol, "5min", api_key, 80)
     df_1m = fetch_candles(symbol, "1min", api_key, 80)
@@ -85,76 +86,83 @@ def full_market_scan(symbol, api_key):
     buy_score, sell_score = 0, 0
     details = []
 
-    # أ) الاتجاه العام (15m)
-    if df_15m.iloc[-1]["close"] > df_15m.iloc[-1]["EMA_50"]:
-        buy_score += 30
-        details.append("📈 [15m] الاتجاه العام صاعد (السعر فوق EMA 50)")
-    else:
-        sell_score += 30
-        details.append("📉 [15m] الاتجاه العام هابط (السعر تحت EMA 50)")
+    # 1. الاتجاه العام [15m] (25%)
+    last_15 = df_15m.iloc[-1]
+    if last_15["close"] > last_15["EMA_50"] and last_15["EMA_20"] > last_15["EMA_50"]:
+        buy_score += 25
+        details.append("📈 [15m] اتجاه صاعد مؤكد (EMA 20 > EMA 50)")
+    elif last_15["close"] < last_15["EMA_50"] and last_15["EMA_20"] < last_15["EMA_50"]:
+        sell_score += 25
+        details.append("📉 [15m] اتجاه هابط مؤكد (EMA 20 < EMA 50)")
 
-    # ب) هيكل السوق و SMC على فريم (5m)
+    # 2. هيكل السوق SMC على [5m] (حتى 50%)
     b_smc, s_smc, smc_msgs = detect_smc_and_patterns(df_5m)
     buy_score += b_smc
     sell_score += s_smc
     for m in smc_msgs:
         details.append(f"[5m] {m}")
 
-    # ج) توقيت الدخول والزخم على فريم (1m)
+    # 3. توقيت الدخول على [1m] (15%)
     last_1 = df_1m.iloc[-1]
-    if last_1["EMA_20"] > last_1["EMA_50"] and last_1["RSI"] < 65:
-        buy_score += 25
-        details.append("⚡ [1m] زخم شرائي نشط مع مجال للصعود (RSI متوازن)")
-    elif last_1["EMA_20"] < last_1["EMA_50"] and last_1["RSI"] > 35:
-        sell_score += 25
-        details.append("⚡ [1m] زخم بيعي نشط مع مجال للهبوط (RSI متوازن)")
+    if last_1["EMA_20"] > last_1["EMA_50"] and 45 <= last_1["RSI"] <= 68:
+        buy_score += 15
+        details.append("⚡ [1m] توافق المتوسطات وزخم RSI مثالي للشراء")
+    elif last_1["EMA_20"] < last_1["EMA_50"] and 32 <= last_1["RSI"] <= 55:
+        sell_score += 15
+        details.append("⚡ [1m] توافق المتوسطات وزخم RSI مثالي للبيع")
 
-    # دقة الأرقام حسب الزوج (الذهب والين برقمين/ثلاثة، والعملات بخمسة)
+    # 4. فلتر السيولة والاندفاع السعري [1m] (10%)
+    candle_size = abs(last_1["close"] - last_1["open"])
+    if candle_size >= (last_1["ATR"] * 0.7):
+        if last_1["close"] > last_1["open"]:
+            buy_score += 10
+            details.append("🔥 [1m] تدفق سيولة شرائية عالية")
+        elif last_1["close"] < last_1["open"]:
+            sell_score += 10
+            details.append("🔥 [1m] تدفق سيولة بيعية عالية")
+
     decimals = 2 if "XAU" in symbol else (3 if "JPY" in symbol else 5)
-
     price = round(last_1["close"], decimals)
     atr = last_1["ATR"]
     sup_5 = round(df_5m["low"].tail(25).min(), decimals)
     res_5 = round(df_5m["high"].tail(25).max(), decimals)
 
-    # بناء التوصية الجاهزة (سواء كانت إشارة فورية أو سيناريو معلق)
     if buy_score >= 70:
         decision = "BUY"
         rec_title = f"🟢 شراء فوري (BUY NOW) - {symbol}"
         entry = price
         sl = round(entry - (atr * 2.0), decimals)
-        tp1 = round(entry + (atr * 2.0), decimals)  # 1:1
-        tp2 = round(entry + (atr * 3.5), decimals)  # 1:1.75
-        tp3 = round(entry + (atr * 5.0), decimals)  # 1:2.5
-        alt_order = f"أو أمر معلق Buy Limit عند الدعم: {sup_5}"
+        tp1 = round(entry + (atr * 2.0), decimals)
+        tp2 = round(entry + (atr * 3.5), decimals)
+        tp3 = round(entry + (atr * 5.0), decimals)
+        alt_order = f"أو Buy Limit عند {sup_5}"
     elif sell_score >= 70:
         decision = "SELL"
         rec_title = f"🔴 بيع فوري (SELL NOW) - {symbol}"
         entry = price
         sl = round(entry + (atr * 2.0), decimals)
-        tp1 = round(entry - (atr * 2.0), decimals)  # 1:1
-        tp2 = round(entry - (atr * 3.5), decimals)  # 1:1.75
-        tp3 = round(entry - (atr * 5.0), decimals)  # 1:2.5
-        alt_order = f"أو أمر معلق Sell Limit عند المقاومة: {res_5}"
+        tp1 = round(entry - (atr * 2.0), decimals)
+        tp2 = round(entry - (atr * 3.5), decimals)
+        tp3 = round(entry - (atr * 5.0), decimals)
+        alt_order = f"أو Sell Limit عند {res_5}"
     else:
         decision = "WAIT"
-        # إعداد توصية جاهزة لأقرب سيناريو حسب تفوق نقاط الشراء أو البيع
         if buy_score >= sell_score:
-            rec_title = f"⏳ توصية معلقة (BUY STOP عند الاختراق) - {symbol}"
+            rec_title = f"⏳ توصية معلقة (BUY STOP) - {symbol}"
             entry = res_5
             sl = round(entry - (atr * 2.0), decimals)
             tp1 = round(entry + (atr * 2.0), decimals)
             tp2 = round(entry + (atr * 3.5), decimals)
             tp3 = round(entry + (atr * 5.0), decimals)
-            alt_order = f"سيناريو بديل: Buy Limit من الدعم {sup_5}"
+            alt_order = f"بديل: Buy Limit عند {sup_5}"
         else:
-            rec_title = f"⏳ توصية معلقة (SELL STOP عند الكسر) - {symbol}"
+            rec_title = f"⏳ توصية معلقة (SELL STOP) - {symbol}"
             entry = sup_5
             sl = round(entry + (atr * 2.0), decimals)
             tp1 = round(entry - (atr * 2.0), decimals)
             tp2 = round(entry - (atr * 3.5), decimals)
             tp3 = round(entry - (atr * 5.0), decimals)
-            alt_order = f"سيناريو بديل: Sell Limit من المقاومة {res_5}"
+            alt_order = f"بديل: Sell Limit عند {res_5}"
 
     return {
         "symbol": symbol,
