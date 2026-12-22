@@ -5,9 +5,8 @@ import plotly.graph_objects as go
 from engine import full_market_scan
 
 st.set_page_config(page_title="منصة السكالبينج الذكية", layout="wide")
-st.title("🤖 منصة التحليل الآلي وإدارة المخاطر (SMC + Scalping)")
+st.title("🤖 منصة التحليل الآلي والتوصيات (SMC + Scalping)")
 
-# دالة إرسال تنبيه تيليجرام
 def send_telegram_alert(token, chat_id, text):
     if not token or not chat_id:
         return
@@ -18,7 +17,6 @@ def send_telegram_alert(token, chat_id, text):
     except Exception:
         pass
 
-# دالة حساب حجم اللوت (Lot Size)
 def calculate_lot_size(balance, risk_pct, entry, sl, symbol):
     risk_amount = balance * (risk_pct / 100.0)
     price_diff = abs(entry - sl)
@@ -35,12 +33,10 @@ def calculate_lot_size(balance, risk_pct, entry, sl, symbol):
     lot = risk_amount / (price_diff * contract_size)
     return max(round(lot, 2), 0.01)
 
-# قراءة المفاتيح المحفوظة في السحابة إن وجدت
 default_api = st.secrets.get("TWELVE_DATA_KEY", "")
 default_tg_token = st.secrets.get("TG_TOKEN", "")
 default_tg_chat = st.secrets.get("TG_CHAT_ID", "")
 
-# --- الشريط الجانبي ---
 with st.sidebar:
     st.header("🔑 مفاتيح التشغيل")
     api_key = st.text_input("Twelve Data API Key", value=default_api, type="password")
@@ -64,7 +60,7 @@ with st.sidebar:
     scan_interval = st.slider("فترة الفحص التلقائي (بالثواني):", 60, 300, 90)
 
 if not api_key:
-    st.info("👈 أدخل مفتاح Twelve Data API من القائمة الجانبية للبدء.")
+    st.info("👈 افتح القائمة الجانبية (>>) في أعلى اليسار وأدخل مفتاح Twelve Data API للبدء.")
     st.stop()
 
 if "last_alerts" not in st.session_state:
@@ -82,39 +78,55 @@ def run_cycle():
                 st.warning(f"⚠️ تعذر جلب بيانات {sym} (تحقق من حد الطلبات المجانية في الدقيقة).")
                 continue
 
-            lot_size = calculate_lot_size(balance, risk_pct, res["price"], res["sl"], sym) if res["sl"] > 0 else 0.01
+            dec = res["decimals"]
+            lot_size = calculate_lot_size(balance, risk_pct, res["entry"], res["sl"], sym)
 
             with st.container(border=True):
-                c1, c2, c3, c4 = st.columns([1.5, 1, 1, 2.2])
-                c1.markdown(f"### {sym}\n**السعر:** `{res['price']:.5f}`")
+                # رأس البطاقة: السعر وقوة الاتجاه
+                c1, c2, c3 = st.columns([1.5, 1, 1])
+                c1.markdown(f"### {sym}\n**السعر الحالي:** `{res['price']:.{dec}f}`")
                 c2.metric("قوة الشراء", f"{res['buy_score']}%")
                 c3.metric("قوة البيع", f"{res['sell_score']}%")
-                
-                if res["decision"] == "BUY":
-                    c4.success(f"🟢 **شراء قوي** | اللوت المقترح: **{lot_size}**\n{res['order_type']}\nSL: `{res['sl']:.5f}` | TP: `{res['tp']:.5f}`")
-                elif res["decision"] == "SELL":
-                    c4.error(f"🔴 **بيع قوي** | اللوت المقترح: **{lot_size}**\n{res['order_type']}\nSL: `{res['sl']:.5f}` | TP: `{res['tp']:.5f}`")
-                else:
-                    c4.info(f"⏳ **مراقبة / أوامر معلقة**\n{res['order_type']}")
 
+                # بطاقة التوصية الجاهزة بالأهداف الثلاثة
+                rec_box = (
+                    f"📌 **{res['rec_title']}**\n\n"
+                    f"• **نقطة الدخول (Entry):** `{res['entry']:.{dec}f}`\n"
+                    f"• **وقف الخسارة (SL):** `{res['sl']:.{dec}f}`\n"
+                    f"• **الهدف الأول (TP1):** `{res['tp1']:.{dec}f}` *(تأمين الصفقة)*\n"
+                    f"• **الهدف الثاني (TP2):** `{res['tp2']:.{dec}f}` *(هدف أساسي)*\n"
+                    f"• **الهدف الثالث (TP3):** `{res['tp3']:.{dec}f}` *(هدف ممتد)*\n"
+                    f"• **حجم اللوت المقترح:** `{lot_size}` | {res['alt_order']}"
+                )
+
+                if res["decision"] == "BUY":
+                    st.success(rec_box)
+                elif res["decision"] == "SELL":
+                    st.error(rec_box)
+                else:
+                    st.info(rec_box)
+
+                # إرسال التوصية الجاهزة إلى تيليجرام عند تحقق إشارة قوية
                 alert_key = f"{sym}_{res['decision']}"
                 if res["decision"] in ["BUY", "SELL"] and st.session_state.last_alerts.get(sym) != alert_key:
                     st.session_state.last_alerts[sym] = alert_key
-                    msg = (
-                        f"🚨 *إشارة سكالبينج جديدة ({res['symbol']})*\n"
-                        f"الاتجاه: *{res['decision']}* (قوة {max(res['buy_score'], res['sell_score'])}%)\n"
-                        f"📦 حجم اللوت المقترح: `{lot_size}`\n"
-                        f"السعر الحالي: `{res['price']:.5f}`\n"
-                        f"التنفيذ: {res['order_type']}\n"
-                        f"🛑 وقف الخسارة: `{res['sl']:.5f}`\n"
-                        f"🎯 الهدف: `{res['tp']:.5f}`\n\n"
-                        f"*الأسباب:*\n" + "\n".join(res["details"])
+                    tg_msg = (
+                        f"🚨 *توصية سكالبينج جاهزة ({sym})*\n"
+                        f"*{res['rec_title']}*\n\n"
+                        f"📍 *الدخول:* `{res['entry']:.{dec}f}`\n"
+                        f"🛑 *وقف الخسارة (SL):* `{res['sl']:.{dec}f}`\n"
+                        f"🎯 *الهدف 1 (TP1):* `{res['tp1']:.{dec}f}`\n"
+                        f"🎯 *الهدف 2 (TP2):* `{res['tp2']:.{dec}f}`\n"
+                        f"🎯 *الهدف 3 (TP3):* `{res['tp3']:.{dec}f}`\n"
+                        f"📦 *اللوت المقترح:* `{lot_size}`\n\n"
+                        f"*أسباب الدخول:*\n" + "\n".join(res["details"])
                     )
-                    send_telegram_alert(tg_token, tg_chat_id, msg)
+                    send_telegram_alert(tg_token, tg_chat_id, tg_msg)
                 elif res["decision"] == "WAIT":
                     st.session_state.last_alerts[sym] = "WAIT"
 
-                with st.expander(f"تفاصيل التحليل والشارت لـ {sym}"):
+                # الشارت مع رسم خطوط الدخول والوقف والأهداف الثلاثة
+                with st.expander(f"📊 عرض الشارت ومستويات الأهداف لـ {sym}"):
                     for d in res["details"]:
                         st.write(d)
                     
@@ -122,18 +134,21 @@ def run_cycle():
                     fig = go.Figure(data=[go.Candlestick(
                         x=df["datetime"], open=df["open"], high=df["high"], low=df["low"], close=df["close"]
                     )])
-                    fig.add_hline(y=res["res_5"], line_dash="dash", line_color="red")
-                    fig.add_hline(y=res["sup_5"], line_dash="dash", line_color="green")
-                    fig.update_layout(height=320, xaxis_rangeslider_visible=False, template="plotly_dark", margin=dict(l=5, r=5, t=10, b=5))
+                    fig.add_hline(y=res["entry"], line_dash="solid", line_color="cyan", annotation_text="Entry")
+                    fig.add_hline(y=res["sl"], line_dash="dash", line_color="red", annotation_text="SL")
+                    fig.add_hline(y=res["tp1"], line_dash="dot", line_color="lime", annotation_text="TP1")
+                    fig.add_hline(y=res["tp2"], line_dash="dot", line_color="green", annotation_text="TP2")
+                    fig.add_hline(y=res["tp3"], line_dash="dot", line_color="gold", annotation_text="TP3")
+                    fig.update_layout(height=360, xaxis_rangeslider_visible=False, template="plotly_dark", margin=dict(l=5, r=5, t=10, b=5))
                     st.plotly_chart(fig, use_container_width=True)
 
             time.sleep(2)
 
 if mode == "فحص يدوي فوري":
-    if st.button("🚀 ابدأ الفحص الآن", use_container_width=True):
+    if st.button("🚀 ابدأ الفحص واستخرج التوصيات الآن", use_container_width=True):
         run_cycle()
 else:
-    st.success("🔄 وضع المراقبة التلقائية نشط... ستصلك الإشارات على تيليجرام فور تحققها.")
+    st.success("🔄 وضع المراقبة التلقائية نشط... ستصلك التوصيات بأهدافها على تيليجرام فور تحققها.")
     while True:
         run_cycle()
         time.sleep(scan_interval)
