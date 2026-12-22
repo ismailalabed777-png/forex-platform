@@ -1,8 +1,11 @@
 import time
+import urllib3
 import requests
 import streamlit as st
 import plotly.graph_objects as go
 from engine import full_market_scan
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 st.set_page_config(page_title="منصة السكالبينج الذكية", layout="wide")
 
@@ -27,14 +30,14 @@ def send_telegram_alert(token, chat_id, text):
     except Exception:
         pass
 
-def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2, tp3):
+def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2, tp3, region="london"):
     if not meta_token or not account_id:
         return False, "بيانات MetaApi غير مكتملة"
 
     mt5_symbol = symbol.replace("/", "")
-    url = f"https://mt-client-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts/{account_id}/trade"
+    url = f"https://mt-client-api-v1.{region}.agiliumtrade.ai/users/current/accounts/{account_id}/trade"
     headers = {
-        "auth-token": meta_token,
+        "auth-token": meta_token.strip(),
         "Content-Type": "application/json"
     }
     action_type = "ORDER_TYPE_BUY" if action == "BUY" else "ORDER_TYPE_SELL"
@@ -53,16 +56,19 @@ def execute_mt5_trade(meta_token, account_id, symbol, action, lot, sl, tp1, tp2,
             "actionType": action_type,
             "symbol": mt5_symbol,
             "volume": vol,
-            "stopLoss": sl,
-            "takeProfit": target_tp,
             "comment": "Sniper_98_Auto"
         }
+        if sl and sl > 0:
+            payload["stopLoss"] = sl
+        if target_tp and target_tp > 0:
+            payload["takeProfit"] = target_tp
+
         try:
-            r = requests.post(url, json=payload, headers=headers, timeout=10)
+            r = requests.post(url, json=payload, headers=headers, timeout=15, verify=False)
             if r.status_code in [200, 201]:
-                results.append(f"✅ تم فتح {vol} لوت بهدف {target_tp}")
+                results.append(f"✅ تم فتح {vol} لوت بنجاح!")
             else:
-                results.append(f"⚠️ خطأ سيرفر ({r.status_code}): {r.text}")
+                results.append(f"⚠️ رد السيرفر ({r.status_code}): {r.text}")
         except Exception as e:
             results.append(f"❌ فشل الاتصال: {str(e)}")
 
@@ -90,11 +96,12 @@ with st.sidebar:
     st.header("⚡ التداول الآلي (MT5 - MetaApi)")
     auto_trade_enabled = st.toggle("تفعيل التنفيذ الآلي عند ثقة ≥ 98%", value=False)
     min_confidence = st.slider("الحد الأدنى للثقة للتنفيذ الآلي (%):", 90, 100, 98)
+    meta_region = st.selectbox("منطقة السيرفر (Region):", ["london", "new-york"], index=0)
     meta_token = st.text_input("MetaApi Token", value=default_meta_token, type="password")
     meta_account_id = st.text_input("MetaApi Account ID", value=default_meta_acc)
 
     if st.button("🧪 اختبار الاتصال (صفقة EURUSD 0.01)", use_container_width=True):
-        ok, msg = execute_mt5_trade(meta_token, meta_account_id, "EUR/USD", "BUY", 0.01, 0, 0, 0, 0)
+        ok, msg = execute_mt5_trade(meta_token, meta_account_id, "EUR/USD", "BUY", 0.01, 0, 0, 0, 0, meta_region)
         st.info(msg)
 
     st.header("💰 إدارة رأس المال")
@@ -152,7 +159,7 @@ def run_cycle():
                     if trade_uid not in st.session_state.executed_trades:
                         ok, exec_res = execute_mt5_trade(
                             meta_token, meta_account_id, sym, res["decision"],
-                            lot_size, res["sl"], res["tp1"], res["tp2"], res["tp3"]
+                            lot_size, res["sl"], res["tp1"], res["tp2"], res["tp3"], meta_region
                         )
                         if ok:
                             st.session_state.executed_trades.add(trade_uid)
